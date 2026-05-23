@@ -1,8 +1,10 @@
 import bcryptjs from "bcryptjs";
 import { eq } from "drizzle-orm";
 import { Router, type Request, type Response } from "express";
+import jwt from "jsonwebtoken";
 import { db } from "../db";
 import { users, type NewUser } from "../db/schema";
+import { auth, type AuthRequest } from "../middleware/auth";
 
 const authRouter = Router();
 
@@ -76,15 +78,62 @@ authRouter.post(
         return;
       }
 
-      res.status(200).json(existingUser);
+      const token = jwt.sign({ id: existingUser.id }, "secretKEY");
+
+      res.status(200).json({ token, ...existingUser });
     } catch (e) {
       res.status(500).json({ error: e });
     }
   },
 );
 
-authRouter.get("/", (req, res) => {
-  res.send("Faaaaaaaaaaaaaaaaa!!");
+authRouter.post("/tokenIsValid", async (req, res) => {
+  try {
+    // Get the header for getting token
+    const token = req.header("x-auth-token");
+    if (!token) {
+      res.json(false);
+      return;
+    }
+
+    // verify if the token is valid
+    const verified = jwt.verify(token, "secretKEY");
+    if (!verified) {
+      res.json(false);
+      return;
+    }
+
+    // get the user data if the token is valid
+    const verifiedToken = verified as { id: string };
+    const [user] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, verifiedToken.id));
+
+    // if no user, return false
+    if (!user) {
+      res.json(false);
+      return;
+    }
+    res.json(true);
+  } catch (e) {
+    res.status(500).json(false);
+  }
+});
+
+authRouter.get("/", auth, async (req: AuthRequest, res) => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ error: "User not found!" });
+      return;
+    }
+
+    const [user] = await db.select().from(users).where(eq(users.id, req.user));
+
+    res.json({ ...user, token: req.token });
+  } catch (e) {
+    res.status(500).json(false);
+  }
 });
 
 export default authRouter;
